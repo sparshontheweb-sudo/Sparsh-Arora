@@ -1,0 +1,7 @@
+{
+  "name": "ChromaFabric",
+  "description": "An AI-powered tool to recolor fabrics, edit images, generate media, and chat.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
