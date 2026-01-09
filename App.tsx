@@ -88,7 +88,7 @@ const App: React.FC = () => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [chatHistory]);
 
-  const handleFileSelected = useCallback((file: File) => {
+  const handleFileSelected = useCallback(async (file: File) => {
     setResult(null);
     setSelectedResultIndex(0);
     setError(null);
@@ -97,22 +97,52 @@ const App: React.FC = () => {
     setPickPoint(null);
     setSmartPickMode(false);
 
+    // Validate file type
+    // We now accept HEIC directly without conversion to avoid browser crashes
+    if (!file.type.startsWith('image/') && !file.name.toLowerCase().endsWith('.heic')) {
+        setError("Please upload an image file (JPEG, PNG, HEIC).");
+        return;
+    }
+
     const reader = new FileReader();
     reader.onload = (e) => {
       const result = e.target?.result as string;
-      const matches = result.match(/^data:(.+);base64,(.+)$/);
-      
-      if (matches && matches.length === 3) {
-        setMediaFile({
-          file,
-          previewUrl: result,
-          mimeType: matches[1],
-          base64: matches[2]
-        });
-      } else {
-        setError("Failed to process file.");
+      if (!result) {
+        setError("Failed to read file.");
+        return;
       }
+
+      // Robust Data URL parsing
+      const commaIndex = result.indexOf(',');
+      if (commaIndex !== -1) {
+          const meta = result.substring(0, commaIndex);
+          const base64 = result.substring(commaIndex + 1);
+          
+          if (meta.includes(';base64')) {
+              let mimeType = file.type;
+              const mimeMatch = meta.match(/^data:(.+);base64$/);
+              if (mimeMatch) {
+                  mimeType = mimeMatch[1];
+              }
+              
+              // Ensure HEIC mime type is correctly identified if browser missed it
+              if (file.name.toLowerCase().endsWith('.heic') && !mimeType.includes('heic')) {
+                  mimeType = 'image/heic';
+              }
+
+              setMediaFile({
+                file,
+                previewUrl: result, // This might not render in non-Safari browsers, handled in UploadArea
+                mimeType: mimeType,
+                base64: base64
+              });
+              return;
+          }
+      }
+      
+      setError("Failed to process file format.");
     };
+    reader.onerror = () => setError("Error reading file.");
     reader.readAsDataURL(file);
   }, []);
 
@@ -134,8 +164,6 @@ const App: React.FC = () => {
         const bytes = new Uint8Array(binary.length);
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         
-        // Decoding raw PCM if needed, but for simplicity we rely on the helper or browser capabilities.
-        // Since Gemini TTS returns raw PCM, we must decode it.
         const int16Data = new Int16Array(bytes.buffer);
         const float32Data = new Float32Array(int16Data.length);
         for(let i=0; i<int16Data.length; i++) float32Data[i] = int16Data[i] / 32768.0;
@@ -208,8 +236,6 @@ const App: React.FC = () => {
           
           const response = await GeminiService.chatWithGemini(
               newHistory[newHistory.length - 1].text, 
-              // Convert history to format if needed, but simple array works for now or let service handle it
-              // We pass chatHistory slicing last msg
               chatHistory.map(h => ({ role: h.role, parts: [{ text: h.text }] })),
               { useSearch, useMaps, useThinking }
           );
@@ -233,8 +259,6 @@ const App: React.FC = () => {
   };
 
   const handleTranscribe = async () => {
-      // Simple mic capture for transcription (could use MediaRecorder)
-      // For this demo, we'll assume the user clicks, speaks, and we stop after 5s or use a toggle
       alert("Microphone transcription requires a recording UI. Use the 'Live Chat' for real-time voice interaction.");
   };
 
@@ -247,7 +271,6 @@ const App: React.FC = () => {
       }
   };
 
-  // Helper to resize image client-side for download
   const resizeImage = (url: string, quality: string): Promise<Blob> => {
     return new Promise((resolve, reject) => {
         const img = new Image();
@@ -277,7 +300,6 @@ const App: React.FC = () => {
                 return;
             }
 
-            // High quality smoothing
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
@@ -309,7 +331,6 @@ const App: React.FC = () => {
         } else if (result.imageUrls && result.imageUrls[selectedResultIndex]) {
             const url = result.imageUrls[selectedResultIndex];
             
-            // Resize and fetch as blob
             const blob = await resizeImage(url, downloadQuality);
             const blobUrl = window.URL.createObjectURL(blob);
             
@@ -323,7 +344,6 @@ const App: React.FC = () => {
         }
     } catch (error) {
         console.error("Download failed:", error);
-        // Fallback
         if (result.videoUrl) window.open(result.videoUrl, '_blank');
         else if (result.imageUrls) window.open(result.imageUrls[selectedResultIndex], '_blank');
     }
@@ -366,7 +386,7 @@ const App: React.FC = () => {
 
   const toggleSmartPick = () => {
      setSmartPickMode(!smartPickMode);
-     if (smartPickMode) setPickPoint(null); // Clear on disable
+     if (smartPickMode) setPickPoint(null);
   };
 
   return (
@@ -653,10 +673,10 @@ const App: React.FC = () => {
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
                     <button
                     onClick={handleAction}
-                    disabled={appState === AppState.GENERATING || needsApiKey}
-                    className={`w-full py-3.5 px-6 rounded-xl font-semibold text-white shadow-lg flex items-center justify-center gap-2 transition-all ${appState === AppState.GENERATING || needsApiKey ? 'bg-slate-300 cursor-not-allowed shadow-none' : 'bg-indigo-600 hover:bg-indigo-700'}`}
+                    disabled={appState === AppState.GENERATING || appState === AppState.UPLOADING || needsApiKey}
+                    className={`w-full py-3.5 px-6 rounded-xl font-semibold text-white shadow-lg flex items-center justify-center gap-2 transition-all ${appState === AppState.GENERATING || appState === AppState.UPLOADING || needsApiKey ? 'bg-slate-300 cursor-not-allowed shadow-none' : 'bg-indigo-600 hover:bg-indigo-700'}`}
                     >
-                    {appState === AppState.GENERATING ? <><Spinner /> <span>Processing...</span></> : <><Wand2 className="w-5 h-5" /> <span>Execute</span></>}
+                    {appState === AppState.GENERATING ? <><Spinner /> <span>Processing...</span></> : appState === AppState.UPLOADING ? <><Spinner /> <span>Loading...</span></> : <><Wand2 className="w-5 h-5" /> <span>Execute</span></>}
                     </button>
                     {error && <div className="mt-4 p-4 bg-red-50 text-red-700 rounded-xl flex items-start gap-3 text-sm"><AlertCircle className="w-5 h-5 mt-0.5" /><p>{error}</p></div>}
                 </div>
@@ -766,10 +786,10 @@ const App: React.FC = () => {
                             </>
                         ) : (
                         <div className="text-center text-slate-400 p-8">
-                            {appState === AppState.GENERATING ? (
+                            {appState === AppState.GENERATING || appState === AppState.UPLOADING ? (
                                 <div className="space-y-4">
                                     <div className="w-16 h-16 border-4 border-indigo-200 border-t-indigo-600 rounded-full animate-spin mx-auto"></div>
-                                    <p className="animate-pulse">Generating content...</p>
+                                    <p className="animate-pulse">{appState === AppState.UPLOADING ? "Converting Media..." : "Generating content..."}</p>
                                 </div>
                             ) : (
                                 <div className="flex flex-col items-center">
